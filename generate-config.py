@@ -24,6 +24,9 @@ while True:
         break
     else:
         print("Error logging in, please try again...")
+        if pia.last_error:
+            print(pia.last_error)
+        break
 
 # Add key
 status, response = pia.addkey()
@@ -36,9 +39,12 @@ else:
 # Build config
 timestamp = int(datetime.now().timestamp())
 location = pia.region.replace(' ', '-')
-config_file = 'PIA-wg.conf'
-print("Saving configuration file {}".format(config_file))
-with open(config_file, 'w') as file:
+config_file = 'PIA-{}-{}.conf'.format(location, timestamp)
+output_dir = 'generated'
+os.makedirs(output_dir, exist_ok=True)
+config_path = os.path.join(output_dir, config_file)
+print("Saving configuration file {}".format(config_path))
+with open(config_path, 'w') as file:
     file.write('[Interface]\n')
     file.write('Address = {}\n'.format(pia.connection['peer_ip']))
     file.write('PrivateKey = {}\n'.format(pia.privatekey))

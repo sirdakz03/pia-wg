@@ -16,6 +16,7 @@ class piawg:
         self.get_server_list()
         self.region = None
         self.token = None
+        self.last_error = None
         self.publickey = None
         self.privatekey = None
         self.connection = None
@@ -32,9 +33,36 @@ class piawg:
         self.region = region_name
 
     def get_token(self, username, password):
-        # Get common name and IP address for metadata endpoint in region
-        meta_cn = self.server_list[self.region]['servers']['meta'][0]['cn']
-        meta_ip = self.server_list[self.region]['servers']['meta'][0]['ip']
+        self.last_error = None
+
+        try:
+            token_response = requests.post(
+                'https://www.privateinternetaccess.com/api/client/v2/token',
+                data={'username': username, 'password': password},
+                timeout=15,
+            )
+        except requests.RequestException as exc:
+            self.last_error = 'Unable to reach PIA token API: {}'.format(exc)
+        else:
+            if token_response.status_code == 200:
+                try:
+                    token_data = token_response.json()
+                except ValueError:
+                    token_data = {}
+
+                token = token_data.get('token')
+                if token:
+                    self.token = token
+                    return True
+
+                if token_response.text.strip():
+                    self.last_error = 'PIA token API returned an unexpected response format.'
+            elif token_response.status_code == 401:
+                self.last_error = 'PIA rejected credentials. Use the PIA manual-connection username/password.'
+            else:
+                self.last_error = 'PIA token API request failed with status {}.'.format(token_response.status_code)
+
+        meta_servers = self.server_list[self.region]['servers']['meta']
 
         # Some tricks to verify PIA certificate, even though we're sending requests to an IP and not a proper domain
         # https://toolbelt.readthedocs.io/en/latest/adapters.html#requests_toolbelt.adapters.host_header_ssl.HostHeaderSSLAdapter
@@ -42,14 +70,29 @@ class piawg:
         s.mount('https://', host_header_ssl.HostHeaderSSLAdapter())
         s.verify = 'ca.rsa.4096.crt'
 
-        r = s.get("https://{}/authv3/generateToken".format(meta_ip), headers={"Host": meta_cn},
-                  auth=(username, password))
-        data = r.json()
-        if r.status_code == 200 and data['status'] == 'OK':
-            self.token = data['token']
-            return True
-        else:
-            return False
+        for server in meta_servers:
+            meta_cn = server['cn']
+            meta_ip = server['ip']
+
+            try:
+                r = s.get("https://{}/authv3/generateToken".format(meta_ip), headers={"Host": meta_cn},
+                          auth=(username, password), timeout=10)
+            except requests.RequestException:
+                continue
+
+            try:
+                data = r.json()
+            except ValueError:
+                continue
+
+            if r.status_code == 200 and data.get('status') == 'OK':
+                self.token = data['token']
+                return True
+
+        if self.last_error is None:
+            self.last_error = 'All region metadata token endpoints failed or timed out.'
+
+        return False
 
     def generate_keys(self):
         self.privatekey = subprocess.run(['wg', 'genkey'], stdout=subprocess.PIPE, encoding="utf-8").stdout.strip()
@@ -57,18 +100,31 @@ class piawg:
                                         encoding="utf-8").stdout.strip()
 
     def addkey(self):
-        # Get common name and IP address for wireguard endpoint in region
-        cn = self.server_list[self.region]['servers']['wg'][0]['cn']
-        ip = self.server_list[self.region]['servers']['wg'][0]['ip']
+        wg_servers = self.server_list[self.region]['servers']['wg']
 
         s = requests.Session()
         s.mount('https://', host_header_ssl.HostHeaderSSLAdapter())
         s.verify = 'ca.rsa.4096.crt'
 
-        r = s.get("https://{}:1337/addKey?pt={}&pubkey={}".format(ip, urllib.parse.quote(self.token),
-                                                                  urllib.parse.quote(self.publickey)), headers={"Host": cn})
-        if r.status_code == 200 and r.json()['status'] == 'OK':
-            self.connection = r.json()
-            return True, r.content
-        else:
-            return False, r.content
+        last_response = b''
+        for server in wg_servers:
+            cn = server['cn']
+            ip = server['ip']
+
+            try:
+                r = s.get("https://{}:1337/addKey?pt={}&pubkey={}".format(ip, urllib.parse.quote(self.token),
+                                                                          urllib.parse.quote(self.publickey)), headers={"Host": cn}, timeout=10)
+            except requests.RequestException:
+                continue
+
+            last_response = r.content
+            try:
+                data = r.json()
+            except ValueError:
+                continue
+
+            if r.status_code == 200 and data.get('status') == 'OK':
+                self.connection = data
+                return True, r.content
+
+        return False, last_response

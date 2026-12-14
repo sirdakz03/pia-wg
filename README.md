@@ -3,7 +3,18 @@ This project was forked from https://github.com/hsand/pia-wg, to which this proj
 
 pia-wg is a Python-based WireGuard configuration utility for Private Internet Access. 
 
-This fork has been modified from the original to facilitate automating config generation by using fixed PIA user credentials and region as to not require user interaction. It also outputs a fixed config filename for ease of referencing (and not accumulating an archive of stale config files). This is especially useful as your PIA WireGuard configuration can be refreshed and updated automatically with one command. This fork uses the lastest version of the PIA serverlist ("v6" as of 20221202); version "v4" used in the upstream was seeming to cause authentication issues (I assume somewhere in the token generation).
+## Fork Transparency
+This fork is intended to keep the original workflow but improve reliability for automated/non-interactive use.
+
+### Differences from upstream (`hsand/pia-wg`)
+- Uses `.env` values (`PIA_user`, `PIA_pass`, `region`) to support non-interactive generation.
+- Uses PIA server list `v6`.
+- Tries PIA's current central token API (`https://www.privateinternetaccess.com/api/client/v2/token`) first, then falls back to legacy region metadata token endpoints.
+- Retries across multiple `meta` and `wg` servers for a region, with timeouts and safe handling for non-JSON responses.
+- Prints a clearer login error message when authentication fails.
+- Saves configs into `generated/` using `PIA-<Region>-<timestamp>.conf` naming.
+
+These changes were added because PIA endpoint behavior can vary over time (for example, gateway timeouts from specific region metadata hosts), and the upstream assumptions can fail even with valid credentials.
 
 I find myself needing to periodically regenerate my PIA WireGuard config file when the VPN connection eventually breaks when the endpoints change. Generating a new config seems to remedy this issue.
 
@@ -28,7 +39,7 @@ python generate-config.py
 deactivate
 ```
 
-- The script should generate a `PIA-wg.conf` file that can be imported into the WireGuard utility.
+- The script generates a config file in `generated/` named like `PIA-Singapore-1797224032.conf`, which can be imported into the WireGuard utility.
 
 
 ## Linux
@@ -52,7 +63,7 @@ Edit the `.env` file in the base `pia-wg` directory and input your PIA username,
 
 ### Running the Utility
 
-Following any one of these options will generate a `PIA-wg.conf` file in your cloned pia-wg folder:
+Following any one of these options will generate a `PIA-<Region>-<timestamp>.conf` file inside the `generated/` folder:
 
 - Use the shell script
 ```
@@ -71,10 +82,10 @@ python3 generate-config.py
 ```
 
 
-Copy  `PIA-wg.conf` file to `/etc/wireguard/`, and start the interface
+Copy the generated `.conf` file to `/etc/wireguard/`, and start the interface
 
 ```
-sudo cp PIA-wg.conf /etc/wireguard/wg0.conf
+sudo cp generated/PIA-<Region>-<timestamp>.conf /etc/wireguard/wg0.conf
 sudo wg-quick up wg0
 ```
 
